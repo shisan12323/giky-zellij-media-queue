@@ -12,7 +12,7 @@ jobs:
         run: |
           rustup target add wasm32-wasip1
           cargo build --release --target wasm32-wasip1
-          cp target/wasm32-wasip1/release/giky_zellij_media_queue.wasm "$RUNNER_TEMP/"
+          cp target/wasm32-wasip1/release/giky-zellij-media-queue.wasm "$RUNNER_TEMP/"
       - name: Fetch the pinned native Zellij CLI
         run: |
           curl -fsSL https://github.com/zellij-org/zellij/releases/download/v0.46.1/zellij-no-web-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/zellij.tar.gz"
