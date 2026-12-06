@@ -91,15 +91,23 @@ def run_test(executable, module):
 
             pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
             first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
-            assert first.returncode == 0 and b"Giky media snapshot loaded" in first.stdout, first
+            assert first.returncode == 0, first
+            for _ in range(20):
+                if b"More pages available" in output and b"Ready 1 | Failed 0 | Review 1" in output:
+                    break
+                time.sleep(0.1)
+            else:
+                raise AssertionError(f"Native pane did not render the accepted snapshot: {output[-2000:]!r}")
             bad = subprocess.run([*pipe, '{"unknown":"row"}'], env=env, capture_output=True, timeout=12)
-            assert bad.returncode != 0 and b"Last good view retained" in bad.stdout, bad
+            assert bad.returncode == 0, bad
             for _ in range(12):
-                if b"Giky API media queue" in output and b"More pages available" in output:
+                if b"Invalid snapshot. Latest valid view retained." in output:
                     break
                 time.sleep(0.2)
             else:
-                raise AssertionError(f"Native pane did not render the accepted snapshot: {output[-1600:]!r}")
+                raise AssertionError(f"Native pane did not reject invalid input: {output[-2000:]!r}")
+            screen = subprocess.run([*command, "action", "dump-screen"], env=env, capture_output=True, timeout=5)
+            assert screen.returncode == 0 and b"Ready 1 | Failed 0 | Review 1" in screen.stdout, screen
         finally:
             try:
                 subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=4)

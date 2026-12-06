@@ -16,13 +16,14 @@ struct Snapshot {
 #[derive(Default)]
 struct MediaQueue {
     snapshot: Option<Snapshot>,
+    invalid_update: bool,
 }
 
 register_plugin!(MediaQueue);
 
 impl ZellijPlugin for MediaQueue {
     fn pipe(&mut self, message: PipeMessage) -> bool {
-        let PipeSource::Cli(pipe_id) = message.source else {
+        let PipeSource::Cli(_) = message.source else {
             return false;
         };
         if message.name != "giky-media-queue" || !message.is_private {
@@ -33,16 +34,11 @@ impl ZellijPlugin for MediaQueue {
             .as_deref()
             .filter(|json| json.len() <= 1024)
             .and_then(|json| serde_json::from_str::<Snapshot>(json).ok());
-        let accepted = snapshot.is_some();
+        self.invalid_update = snapshot.is_none();
         if let Some(snapshot) = snapshot {
             self.snapshot = Some(snapshot);
-            cli_pipe_output(&pipe_id, "Giky media snapshot loaded.\n");
-        } else {
-            cli_pipe_output(&pipe_id, "Invalid Giky media snapshot. Last good view retained.\n");
-            set_cli_pipe_exit_code(&pipe_id, 2);
         }
-        unblock_cli_pipe_input(&pipe_id);
-        accepted
+        true
     }
 
     fn render(&mut self, rows: usize, cols: usize) {
@@ -65,6 +61,9 @@ impl ZellijPlugin for MediaQueue {
             ]);
         } else {
             lines.push("Awaiting an operator-provided status snapshot.".to_owned());
+        }
+        if self.invalid_update {
+            lines.push("Invalid snapshot. Latest valid view retained.".to_owned());
         }
         for line in lines.into_iter().take(rows) {
             println!("{}", &line[..line.len().min(cols)]);
