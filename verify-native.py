@@ -38,7 +38,7 @@ def run_test(executable, module):
         root = Path(directory)
         session = "giky-media-queue-ci"
         layout = root / "layout.kdl"
-        layout.write_text('layout { pane { command "sleep"; args "90"; } }\n')
+        layout.write_text('layout {\n    pane command="sleep" {\n        args "90"\n    }\n}\n')
         config = root / "config.kdl"
         config.write_text("show_startup_tips false\nshow_release_notes false\n")
         env = {
