@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import termios
+from threading import Event, Thread
 import time
 
 from summarize import summarize
@@ -38,7 +39,13 @@ def run_test(executable, module):
         root = Path(directory)
         session = "giky-media-queue-ci"
         layout = root / "layout.kdl"
-        layout.write_text('layout {\n    pane command="sleep" {\n        args "90"\n    }\n}\n')
+        layout.write_text(
+            "layout {\n"
+            "    pane {\n"
+            f'        plugin location="file:{module}"\n'
+            "    }\n"
+            "}\n"
+        )
         config = root / "config.kdl"
         config.write_text("show_startup_tips false\nshow_release_notes false\n")
         env = {
@@ -54,24 +61,33 @@ def run_test(executable, module):
         client = subprocess.Popen(launch, stdin=slave, stdout=slave, stderr=slave, env=env)
         os.close(slave)
         output = bytearray()
-        try:
-            def drain():
-                while select.select([master], [], [], 0)[0]:
-                    try:
-                        output.extend(os.read(master, 8192))
-                    except OSError as exc:
-                        if exc.errno != errno.EIO:
-                            raise
-                        break
+        stop = Event()
 
-            for _ in range(45):
-                drain()
-                visible = subprocess.run([executable, "list-sessions", "-s"], env=env, capture_output=True, timeout=2)
-                if session.encode() in visible.stdout:
+        def drain_terminal():
+            while not stop.is_set():
+                if not select.select([master], [], [], 0.1)[0]:
+                    continue
+                try:
+                    chunk = os.read(master, 8192)
+                except OSError as exc:
+                    if exc.errno != errno.EIO:
+                        raise
+                    return
+                if not chunk:
+                    return
+                output.extend(chunk)
+
+        drain_thread = Thread(target=drain_terminal, daemon=True)
+        drain_thread.start()
+        try:
+            for _ in range(80):
+                if b"Awaiting an operator-provided status snapshot." in output:
                     break
+                if client.poll() is not None:
+                    raise AssertionError(f"Native Zellij terminated: {output[-2000:]!r}")
                 time.sleep(0.2)
             else:
-                raise AssertionError(f"Native Zellij did not start: {output[-1600:]!r}")
+                raise AssertionError(f"Native Zellij did not render the loaded WASM: {output[-2000:]!r}")
 
             pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
             first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
@@ -79,17 +95,25 @@ def run_test(executable, module):
             bad = subprocess.run([*pipe, '{"unknown":"row"}'], env=env, capture_output=True, timeout=12)
             assert bad.returncode != 0 and b"Last good view retained" in bad.stdout, bad
             for _ in range(12):
-                drain()
                 if b"Giky API media queue" in output and b"More pages available" in output:
                     break
                 time.sleep(0.2)
             else:
                 raise AssertionError(f"Native pane did not render the accepted snapshot: {output[-1600:]!r}")
         finally:
-            subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=5)
+            try:
+                subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=4)
+            except subprocess.TimeoutExpired:
+                pass
             if client.poll() is None:
                 client.terminate()
-            client.wait(timeout=6)
+            try:
+                client.wait(timeout=4)
+            except subprocess.TimeoutExpired:
+                client.kill()
+                client.wait(timeout=4)
+            stop.set()
+            drain_thread.join(timeout=1)
             os.close(master)
     print("Native Zellij 0.46.1 rendered a saved Giky media queue, accepted one CLI pipe and rejected invalid input.")
 
