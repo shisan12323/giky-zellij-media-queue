@@ -10,8 +10,10 @@ import subprocess
 import sys
 import tempfile
 import termios
-from threading import Event, Thread
+from threading import Event, Lock, Thread
 import time
+
+import pyte
 
 from summarize import summarize
 
@@ -62,6 +64,9 @@ def run_test(executable, module):
         os.close(slave)
         output = bytearray()
         stop = Event()
+        screen = pyte.Screen(100, 24)
+        stream = pyte.ByteStream(screen)
+        screen_lock = Lock()
 
         def drain_terminal():
             while not stop.is_set():
@@ -76,6 +81,8 @@ def run_test(executable, module):
                 if not chunk:
                     return
                 output.extend(chunk)
+                with screen_lock:
+                    stream.feed(chunk)
 
         drain_thread = Thread(target=drain_terminal, daemon=True)
         drain_thread.start()
@@ -95,24 +102,29 @@ def run_test(executable, module):
                 if pane["is_plugin"] and (pane.get("plugin_url") or "").endswith(str(module))
             ]
             assert len(plugin) == 1, panes.stdout
-            pane_id = f"plugin_{plugin[0]['id']}"
             pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
             first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
             assert first.returncode == 0, first
-            def screen_until(marker):
-                for _ in range(10):
-                    screen = subprocess.run([*command, "action", "dump-screen", "--pane-id", pane_id], env=env, capture_output=True, timeout=5)
-                    if screen.returncode == 0 and marker in screen.stdout:
-                        return screen.stdout
-                    time.sleep(0.2)
-                raise AssertionError(f"Native pane did not render {marker!r}: {screen!r}")
 
-            rendered = screen_until(b"Ready 1 | Failed 0 | Review 1")
-            assert b"More pages available" in rendered and b"Invalid snapshot" not in rendered, rendered
+            def screen_until(marker):
+                for _ in range(30):
+                    with screen_lock:
+                        displayed = "\n".join(screen.display)
+                    if marker in displayed:
+                        return displayed
+                    time.sleep(0.2)
+                raise AssertionError(
+                    f"Native terminal did not display {marker!r}: {displayed!r}; "
+                    f"PTY tail: {output[-3200:]!r}"
+                )
+
+            rendered = screen_until("More pages available")
+            assert "Ready 1 | Failed 0 | Review 1" in rendered, rendered
+            assert "Invalid snapshot" not in rendered, rendered
             bad = subprocess.run([*pipe, '{"unknown":"row"}'], env=env, capture_output=True, timeout=12)
             assert bad.returncode == 0, bad
-            retained = screen_until(b"Invalid snapshot. Latest valid view retained.")
-            assert b"Ready 1 | Failed 0 | Review 1" in retained, retained
+            retained = screen_until("Invalid snapshot. Latest valid view retained.")
+            assert "Ready 1 | Failed 0 | Review 1" in retained, retained
         finally:
             try:
                 subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=4)

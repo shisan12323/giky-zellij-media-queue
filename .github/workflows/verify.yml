@@ -25,6 +25,10 @@ jobs:
           name: giky-zellij-media-queue-wasm
           path: artifact/
           retention-days: 4
+      - name: Prepare the terminal screen reader
+        run: |
+          python3 -m venv "$RUNNER_TEMP/terminal-venv"
+          "$RUNNER_TEMP/terminal-venv/bin/pip" install --disable-pip-version-check pyte==0.8.2 wcwidth==0.2.14
       - name: Execute native terminal and pipe checks in isolation
         run: |
-          sudo unshare -n -- runuser -u "$(id -un)" -- python3 "$PWD/verify-native.py" "$RUNNER_TEMP/zellij" "$PWD/artifact/giky_zellij_media_queue.wasm"
+          sudo unshare -n -- runuser -u "$(id -un)" -- "$RUNNER_TEMP/terminal-venv/bin/python" "$PWD/verify-native.py" "$RUNNER_TEMP/zellij" "$PWD/artifact/giky_zellij_media_queue.wasm"
