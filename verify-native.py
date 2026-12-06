@@ -89,12 +89,19 @@ def run_test(executable, module):
             else:
                 raise AssertionError(f"Native Zellij did not render the loaded WASM: {output[-2000:]!r}")
 
+            panes = subprocess.run([*command, "action", "list-panes", "--json"], env=env, capture_output=True, text=True, timeout=5, check=True)
+            plugin = [
+                pane for pane in json.loads(panes.stdout)
+                if pane["is_plugin"] and (pane.get("plugin_url") or "").endswith(str(module))
+            ]
+            assert len(plugin) == 1, panes.stdout
+            pane_id = f"plugin_{plugin[0]['id']}"
             pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
             first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
             assert first.returncode == 0, first
             def screen_until(marker):
                 for _ in range(10):
-                    screen = subprocess.run([*command, "action", "dump-screen"], env=env, capture_output=True, timeout=5)
+                    screen = subprocess.run([*command, "action", "dump-screen", "--pane-id", pane_id], env=env, capture_output=True, timeout=5)
                     if screen.returncode == 0 and marker in screen.stdout:
                         return screen.stdout
                     time.sleep(0.2)
