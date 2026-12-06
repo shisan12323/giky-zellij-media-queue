@@ -18,6 +18,15 @@ import pyte
 from summarize import summarize
 
 
+class TerminalScreen(pyte.Screen):
+    # Read the displayed screen without replying to terminal capability probes.
+    def report_device_status(self, *args, **kwargs):
+        pass
+
+    def report_device_attributes(self, *args, **kwargs):
+        pass
+
+
 def run_test(executable, module):
     data = {
         "data": [
@@ -64,7 +73,7 @@ def run_test(executable, module):
         os.close(slave)
         output = bytearray()
         stop = Event()
-        screen = pyte.Screen(100, 24)
+        screen = TerminalScreen(100, 24)
         stream = pyte.ByteStream(screen)
         screen_lock = Lock()
 
