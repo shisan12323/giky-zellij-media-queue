@@ -50,7 +50,8 @@ def run_test(executable, module):
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
         command = [executable, "--config", str(config), "--session", session]
-        client = subprocess.Popen([*command, "--layout", str(layout)], stdin=slave, stdout=slave, stderr=slave, env=env)
+        launch = [executable, "--config", str(config), "--layout", str(layout), "attach", "--create", session]
+        client = subprocess.Popen(launch, stdin=slave, stdout=slave, stderr=slave, env=env)
         os.close(slave)
         output = bytearray()
         try:

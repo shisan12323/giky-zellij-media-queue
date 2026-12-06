@@ -18,9 +18,6 @@ jobs:
           curl -fsSL https://github.com/zellij-org/zellij/releases/download/v0.46.1/zellij-no-web-x86_64-unknown-linux-musl.tar.gz -o "$RUNNER_TEMP/zellij.tar.gz"
           echo "f3819946d8fd129b46c68890413168bf3abe13f797e620627d7d569b7565f0bf  $RUNNER_TEMP/zellij.tar.gz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/zellij.tar.gz" -C "$RUNNER_TEMP"
-      - name: Execute native terminal and pipe checks in isolation
-        run: |
-          sudo unshare -n -- runuser -u "$(id -un)" -- python3 "$PWD/verify-native.py" "$RUNNER_TEMP/zellij" "$RUNNER_TEMP/giky_zellij_media_queue.wasm"
       - uses: actions/upload-artifact@v7
         with:
           name: giky-zellij-media-queue-wasm
@@ -28,3 +25,6 @@ jobs:
             ${{ runner.temp }}/giky_zellij_media_queue.wasm
             Cargo.lock
           retention-days: 4
+      - name: Execute native terminal and pipe checks in isolation
+        run: |
+          sudo unshare -n -- runuser -u "$(id -un)" -- python3 "$PWD/verify-native.py" "$RUNNER_TEMP/zellij" "$RUNNER_TEMP/giky_zellij_media_queue.wasm"
