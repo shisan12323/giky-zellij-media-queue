@@ -47,7 +47,7 @@ def run_test(executable, module):
             "}\n"
         )
         config = root / "config.kdl"
-        config.write_text("show_startup_tips false\nshow_release_notes false\n")
+        config.write_text("show_startup_tips false\nshow_release_notes false\nshow_setup_screen false\n")
         env = {
             **os.environ, "TERM": "xterm-256color",
             "ZELLIJ_SOCKET_DIR": str(root / "socket"),
