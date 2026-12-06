@@ -1,0 +1,97 @@
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import struct
+import subprocess
+import sys
+import tempfile
+import termios
+import time
+
+from summarize import summarize
+
+
+def run_test(executable, module):
+    data = {
+        "data": [
+            {"status": "queued", "id": "secret-task-fixture"},
+            {"status": "succeeded", "output": "https://fixture.invalid/secret"},
+            {"status": "needs_review"},
+        ],
+        "next_cursor": "private-cursor-fixture",
+    }
+    snapshot = json.dumps(summarize(data))
+    assert all(value not in snapshot for value in ("secret-task-fixture", "fixture.invalid", "private-cursor-fixture"))
+    assert summarize({"data": [], "next_cursor": None})["more_pages"] is False
+    try:
+        summarize({"data": [{"status": "unexpected"}], "next_cursor": None})
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Unknown status was accepted")
+
+    with tempfile.TemporaryDirectory(prefix="giky-zellij-") as directory:
+        root = Path(directory)
+        session = "giky-media-queue-ci"
+        layout = root / "layout.kdl"
+        layout.write_text('layout { pane { command "sleep"; args "90"; } }\n')
+        config = root / "config.kdl"
+        config.write_text("show_startup_tips false\nshow_release_notes false\n")
+        env = {
+            **os.environ, "TERM": "xterm-256color",
+            "ZELLIJ_SOCKET_DIR": str(root / "socket"),
+            "ZELLIJ_CONFIG_DIR": str(root),
+        }
+        (root / "socket").mkdir()
+        master, slave = pty.openpty()
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 100, 0, 0))
+        command = [executable, "--config", str(config), "--session", session]
+        client = subprocess.Popen([*command, "--layout", str(layout)], stdin=slave, stdout=slave, stderr=slave, env=env)
+        os.close(slave)
+        output = bytearray()
+        try:
+            def drain():
+                while select.select([master], [], [], 0)[0]:
+                    try:
+                        output.extend(os.read(master, 8192))
+                    except OSError as exc:
+                        if exc.errno != errno.EIO:
+                            raise
+                        break
+
+            for _ in range(45):
+                drain()
+                visible = subprocess.run([executable, "list-sessions", "-s"], env=env, capture_output=True, timeout=2)
+                if session.encode() in visible.stdout:
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError(f"Native Zellij did not start: {output[-1600:]!r}")
+
+            pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
+            first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
+            assert first.returncode == 0 and b"Giky media snapshot loaded" in first.stdout, first
+            bad = subprocess.run([*pipe, '{"unknown":"row"}'], env=env, capture_output=True, timeout=12)
+            assert bad.returncode != 0 and b"Last good view retained" in bad.stdout, bad
+            for _ in range(12):
+                drain()
+                if b"Giky API media queue" in output and b"More pages available" in output:
+                    break
+                time.sleep(0.2)
+            else:
+                raise AssertionError(f"Native pane did not render the accepted snapshot: {output[-1600:]!r}")
+        finally:
+            subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=5)
+            if client.poll() is None:
+                client.terminate()
+            client.wait(timeout=6)
+            os.close(master)
+    print("Native Zellij 0.46.1 rendered a saved Giky media queue, accepted one CLI pipe and rejected invalid input.")
+
+
+if __name__ == "__main__":
+    run_test(sys.argv[1], Path(sys.argv[2]).resolve())
