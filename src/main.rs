@@ -29,11 +29,12 @@ impl ZellijPlugin for MediaQueue {
         if message.name != "giky-media-queue" || !message.is_private {
             return false;
         }
-        let snapshot = message
-            .payload
-            .as_deref()
-            .filter(|json| json.len() <= 1024)
-            .and_then(|json| serde_json::from_str::<Snapshot>(json).ok());
+        let Some(payload) = message.payload.as_deref().filter(|input| !input.is_empty()) else {
+            return false;
+        };
+        let snapshot = (payload.len() <= 1024)
+            .then(|| serde_json::from_str::<Snapshot>(payload).ok())
+            .flatten();
         self.invalid_update = snapshot.is_none();
         if let Some(snapshot) = snapshot {
             self.snapshot = Some(snapshot);

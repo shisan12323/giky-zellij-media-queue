@@ -92,22 +92,20 @@ def run_test(executable, module):
             pipe = [*command, "pipe", "--plugin", f"file:{module}", "--name", "giky-media-queue", "--"]
             first = subprocess.run([*pipe, snapshot], env=env, capture_output=True, timeout=20)
             assert first.returncode == 0, first
-            for _ in range(20):
-                if b"More pages available" in output and b"Ready 1 | Failed 0 | Review 1" in output:
-                    break
-                time.sleep(0.1)
-            else:
-                raise AssertionError(f"Native pane did not render the accepted snapshot: {output[-2000:]!r}")
+            def screen_until(marker):
+                for _ in range(10):
+                    screen = subprocess.run([*command, "action", "dump-screen"], env=env, capture_output=True, timeout=5)
+                    if screen.returncode == 0 and marker in screen.stdout:
+                        return screen.stdout
+                    time.sleep(0.2)
+                raise AssertionError(f"Native pane did not render {marker!r}: {screen!r}")
+
+            rendered = screen_until(b"Ready 1 | Failed 0 | Review 1")
+            assert b"More pages available" in rendered and b"Invalid snapshot" not in rendered, rendered
             bad = subprocess.run([*pipe, '{"unknown":"row"}'], env=env, capture_output=True, timeout=12)
             assert bad.returncode == 0, bad
-            for _ in range(12):
-                if b"Invalid snapshot. Latest valid view retained." in output:
-                    break
-                time.sleep(0.2)
-            else:
-                raise AssertionError(f"Native pane did not reject invalid input: {output[-2000:]!r}")
-            screen = subprocess.run([*command, "action", "dump-screen"], env=env, capture_output=True, timeout=5)
-            assert screen.returncode == 0 and b"Ready 1 | Failed 0 | Review 1" in screen.stdout, screen
+            retained = screen_until(b"Invalid snapshot. Latest valid view retained.")
+            assert b"Ready 1 | Failed 0 | Review 1" in retained, retained
         finally:
             try:
                 subprocess.run([executable, "kill-session", session], env=env, capture_output=True, timeout=4)
